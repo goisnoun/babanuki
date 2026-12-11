@@ -43,9 +43,8 @@ var statusEl = document.getElementById('status');
 function placeGuide(){
   var w = bottom.clientWidth, h = bottom.clientHeight;
   if (!w) return;
-  // landscape frame: card held sideways so it doesn't hide the screen
-  var gw = w * 0.94, gh = gw * 0.716;
-  if (gh > h * 0.92){ gh = h * 0.92; gw = gh / 0.716; }
+  var gh = h * 0.92, gw = gh * 0.716;
+  if (gw > w * 0.8){ gw = w * 0.8; gh = gw / 0.716; }
   guide.style.width = gw + 'px'; guide.style.height = gh + 'px';
   guide.style.left = ((w - gw) / 2) + 'px'; guide.style.top = ((h - gh) / 2) + 'px';
 }
@@ -178,15 +177,13 @@ function readCard(){
 // fill = area / bbox area, aspect = width/height, cyRel = centroid height (0=top)
 // returns suit name, or null if not pip-shaped
 function classifySuit(b, colorClass){
-  // card is held sideways: pip aspect is inverted, use orientation-free ratio
-  var ratio = Math.min(b.aspect, 1 / b.aspect);
   if (b.fill < 0.32 || b.fill > 0.88) return null;
-  if (ratio < 0.5) return null;
+  if (b.aspect < 0.5 || b.aspect > 1.45) return null;
   if (colorClass === 1){ // red: heart or diamond
-    if (b.fill < 0.60) return 'ダイヤ';
+    if (b.fill < 0.60 && Math.abs(b.cyRel - 0.5) < 0.07) return 'ダイヤ';
     return 'ハート';
   } else { // black: spade or club
-    if (b.fill < 0.58 && ratio > 0.75) return 'クローバー';
+    if (b.fill < 0.58 && b.aspect > 0.8) return 'クローバー';
     return 'スペード';
   }
 }
