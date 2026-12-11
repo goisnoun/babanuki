@@ -25,7 +25,7 @@
     <button id="reset">最初から</button>
     <button id="flip">カメラ切替（今：前面）</button>
   </div>
-  <div class="hint">2〜10の数字カード専用。マークの数と配置パターンの両方が合ったときだけ確定します。</div>
+  <div class="hint">2〜10の数字カード専用。1枚目と2枚目のマークの数と配置が同じならペアです。</div>
 </div>
 <div id="bottom">
   <video id="cam" autoplay playsinline></video>
@@ -149,34 +149,20 @@ function readCard(){
   var num = Math.max(reds, blacks);
   if (num < 2 || num > 10) return null;
   var winBlobs = (reds >= blacks ? redBlobs : blackBlobs).filter(function(b){ return b.kept; });
-  // layout check: pip positions must match the standard pattern for this number
-  if (!layoutMatches(winBlobs, num)) return null;
-  return { num: num, color: reds >= blacks ? '赤' : '黒' };
+  return { num: num, color: reds >= blacks ? '赤' : '黒',
+           pts: winBlobs.map(function(b){ return [b.x, b.y]; }) };
 }
 
-// standard pip layouts (x,y in 0..1 within card frame)
-var L=0.28, C=0.5, R=0.72;
-var PATTERNS = {
-  2: [[C,0.18],[C,0.82]],
-  3: [[C,0.18],[C,0.5],[C,0.82]],
-  4: [[L,0.16],[R,0.16],[L,0.84],[R,0.84]],
-  5: [[L,0.16],[R,0.16],[C,0.5],[L,0.84],[R,0.84]],
-  6: [[L,0.16],[R,0.16],[L,0.5],[R,0.5],[L,0.84],[R,0.84]],
-  7: [[L,0.16],[R,0.16],[C,0.33],[L,0.5],[R,0.5],[L,0.84],[R,0.84]],
-  8: [[L,0.16],[R,0.16],[C,0.33],[L,0.5],[R,0.5],[C,0.67],[L,0.84],[R,0.84]],
-  9: [[L,0.14],[R,0.14],[L,0.36],[R,0.36],[C,0.5],[L,0.64],[R,0.64],[L,0.86],[R,0.86]],
-  10:[[L,0.14],[R,0.14],[C,0.25],[L,0.36],[R,0.36],[L,0.64],[R,0.64],[C,0.75],[L,0.86],[R,0.86]]
-};
-function layoutMatches(blobs, num){
-  var pat = PATTERNS[num];
-  if (!pat || blobs.length !== num) return false;
+// relative comparison: are two cards' pip layouts the same?
+function sameLayout(aPts, bPts){
+  if (aPts.length !== bPts.length) return false;
   function score(pts){
     var used = {}, total = 0;
     for (var i=0;i<pts.length;i++){
       var best = 1e9, bestJ = -1;
-      for (var j=0;j<blobs.length;j++){
+      for (var j=0;j<bPts.length;j++){
         if (used[j]) continue;
-        var dx = pts[i][0]-blobs[j].x, dy = pts[i][1]-blobs[j].y;
+        var dx = pts[i][0]-bPts[j][0], dy = pts[i][1]-bPts[j][1];
         var d = Math.sqrt(dx*dx+dy*dy);
         if (d < best){ best = d; bestJ = j; }
       }
@@ -184,9 +170,9 @@ function layoutMatches(blobs, num){
     }
     return total / pts.length;
   }
-  var normal = score(pat);
-  var rotated = score(pat.map(function(p){ return [1-p[0], 1-p[1]]; })); // card upside down
-  return Math.min(normal, rotated) < 0.09;
+  var normal = score(aPts);
+  var rotated = score(aPts.map(function(p){ return [1-p[0], 1-p[1]]; })); // card upside down
+  return Math.min(normal, rotated) < 0.08;
 }
 
 var first = null, done = false, lastKey = '', stable = 0, cooldownUntil = 0;
@@ -214,13 +200,13 @@ setInterval(function(){
     lastKey = ''; stable = 0;
   } else {
     done = true;
-    if (c.num === first.num){
+    if (c.num === first.num && sameLayout(first.pts, c.pts)){
       pairEl.textContent = 'ペア！ ' + first.num + ' と ' + c.num;
-      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n捨てられます！';
+      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n数も配置も同じ。捨てられます！';
       guide.style.borderColor = '#5dff7a';
     } else {
       pairEl.textContent = 'ちがう…';
-      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n数字が違います。「最初から」でやり直し';
+      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n数か配置が違います。「最初から」でやり直し';
       guide.style.borderColor = '#ff6060';
     }
   }
