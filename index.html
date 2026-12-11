@@ -12,6 +12,7 @@
   #bottom { height:50%; position:relative; overflow:hidden; background:#000; }
   video { width:100%; height:100%; object-fit:cover; display:block; }
   #guide { position:absolute; border:3px solid #ffd94d; border-radius:6px; box-sizing:border-box; pointer-events:none; }
+  #ov { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
   button { font-size:16px; padding:10px 22px; margin:6px; border-radius:8px; border:none; background:#ffd94d; color:#000; }
   .hint { font-size:12px; color:#aaa; }
 </style>
@@ -28,6 +29,7 @@
 </div>
 <div id="bottom">
   <video id="cam" autoplay playsinline></video>
+  <canvas id="ov"></canvas>
   <div id="guide"></div>
 </div>
 <script>
@@ -94,13 +96,13 @@ function readCard(){
     if (r > 110 && r - g > 55 && r - b > 55) cls[y*pw+x] = 1;
     else if (r < 95 && g < 95 && b < 95) cls[y*pw+x] = 2;
   }
-  function countBlobs(target){
-    var seen = new Uint8Array(pw*ph), found = 0;
+  function findBlobs(target){
+    var seen = new Uint8Array(pw*ph), blobs = [];
     for (var s=0; s<pw*ph; s++){
       if (cls[s] !== target || seen[s]) continue;
-      var stack=[s]; seen[s]=1; var n=0;
+      var stack=[s]; seen[s]=1; var n=0, sx=0, sy=0;
       while (stack.length){
-        var cur = stack.pop(); n++;
+        var cur = stack.pop(); n++; sx += cur % pw; sy += Math.floor(cur / pw);
         var cx = cur%pw, cy = Math.floor(cur/pw);
         var nb=[[1,0],[-1,0],[0,1],[0,-1]];
         for (var k=0;k<4;k++){
@@ -110,11 +112,40 @@ function readCard(){
           if (cls[ni]===target && !seen[ni]){ seen[ni]=1; stack.push(ni); }
         }
       }
-      if (n >= 6 && n <= 2500) found++;
+      if (n >= 6 && n <= 2500) blobs.push({ n: n, x: (sx/n)/pw, y: (sy/n)/ph });
     }
-    return found;
+    if (!blobs.length) return [];
+    // drop small corner-index pips: keep blobs at least 35% of the largest
+    var max = Math.max.apply(null, blobs.map(function(b){ return b.n; }));
+    blobs.forEach(function(b){ b.kept = b.n >= max * 0.35; });
+    return blobs;
   }
-  var reds = countBlobs(1), blacks = countBlobs(2);
+  var redBlobs = findBlobs(1), blackBlobs = findBlobs(2);
+  var reds = redBlobs.filter(function(b){ return b.kept; }).length;
+  var blacks = blackBlobs.filter(function(b){ return b.kept; }).length;
+
+  // draw circles around detected pips (like Chinchiro)
+  var ov = document.getElementById('ov');
+  ov.width = dw; ov.height = dh;
+  var octx = ov.getContext('2d');
+  octx.clearRect(0, 0, dw, dh);
+  var gl = parseFloat(guide.style.left), gt = parseFloat(guide.style.top);
+  var gwid = parseFloat(guide.style.width), ghei = parseFloat(guide.style.height);
+  function draw(blobs, color){
+    blobs.forEach(function(b){
+      var fx = (facing === 'user') ? 1 - b.x : b.x; // preview is mirrored
+      var cx = gl + fx * gwid, cy = gt + b.y * ghei;
+      var r = Math.max(10, Math.sqrt(b.n) * 2.2);
+      octx.beginPath();
+      octx.arc(cx, cy, r, 0, 7);
+      octx.strokeStyle = b.kept ? color : 'rgba(255,255,255,.45)';
+      octx.lineWidth = b.kept ? 3 : 1.5;
+      octx.stroke();
+    });
+  }
+  draw(redBlobs, '#ff5050');
+  draw(blackBlobs, '#40c8ff');
+
   var num = Math.max(reds, blacks);
   if (num < 1 || num > 10) return null;
   return { num: num, color: reds >= blacks ? '赤' : '黒' };
