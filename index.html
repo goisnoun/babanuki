@@ -43,8 +43,9 @@ var statusEl = document.getElementById('status');
 function placeGuide(){
   var w = bottom.clientWidth, h = bottom.clientHeight;
   if (!w) return;
-  var gh = h * 0.92, gw = gh * 0.716;
-  if (gw > w * 0.8){ gw = w * 0.8; gh = gw / 0.716; }
+  // landscape frame: card held sideways so it doesn't hide the screen
+  var gw = w * 0.94, gh = gw * 0.716;
+  if (gh > h * 0.92){ gh = h * 0.92; gw = gh / 0.716; }
   guide.style.width = gw + 'px'; guide.style.height = gh + 'px';
   guide.style.left = ((w - gw) / 2) + 'px'; guide.style.top = ((h - gh) / 2) + 'px';
 }
@@ -101,9 +102,11 @@ function readCard(){
     for (var s=0; s<pw*ph; s++){
       if (cls[s] !== target || seen[s]) continue;
       var stack=[s]; seen[s]=1; var n=0, sx=0, sy=0;
+      var minx=pw, maxx=0, miny=ph, maxy=0;
       while (stack.length){
         var cur = stack.pop(); n++; sx += cur % pw; sy += Math.floor(cur / pw);
         var cx = cur%pw, cy = Math.floor(cur/pw);
+        if (cx<minx)minx=cx; if (cx>maxx)maxx=cx; if (cy<miny)miny=cy; if (cy>maxy)maxy=cy;
         var nb=[[1,0],[-1,0],[0,1],[0,-1]];
         for (var k=0;k<4;k++){
           var nx=cx+nb[k][0], ny=cy+nb[k][1];
@@ -112,12 +115,25 @@ function readCard(){
           if (cls[ni]===target && !seen[ni]){ seen[ni]=1; stack.push(ni); }
         }
       }
-      if (n >= 6 && n <= pw*ph*0.5) blobs.push({ n: n, x: (sx/n)/pw, y: (sy/n)/ph });
+      if (n >= 6 && n <= pw*ph*0.5){
+        var bw = maxx-minx+1, bh = maxy-miny+1;
+        blobs.push({ n: n, x: (sx/n)/pw, y: (sy/n)/ph,
+          fill: n/(bw*bh), aspect: bw/bh,
+          cyRel: ((sy/n)-miny)/bh }); // centroid height within bbox: 0=top
+      }
     }
     if (!blobs.length) return [];
-    // drop small corner-index pips: keep blobs at least 35% of the largest
-    var max = Math.max.apply(null, blobs.map(function(b){ return b.n; }));
-    blobs.forEach(function(b){ b.kept = b.n >= max * 0.35; });
+    // classify suit shape from blob features; reject non-pip-like blobs
+    // (shadows / fingers / background objects)
+    blobs.forEach(function(b){
+      b.suit = classifySuit(b, target);
+      b.pipLike = !!b.suit;
+    });
+    var pipBlobs = blobs.filter(function(b){ return b.pipLike; });
+    if (!pipBlobs.length){ blobs.forEach(function(b){ b.kept = false; }); return blobs; }
+    // drop small corner-index pips: keep blobs at least 35% of the largest pip
+    var max = Math.max.apply(null, pipBlobs.map(function(b){ return b.n; }));
+    blobs.forEach(function(b){ b.kept = b.pipLike && b.n >= max * 0.35; });
     return blobs;
   }
   var redBlobs = findBlobs(1), blackBlobs = findBlobs(2);
@@ -150,9 +166,29 @@ function readCard(){
   if (num < 2 || num > 10) return null;
   var winBlobs = (reds >= blacks ? redBlobs : blackBlobs).filter(function(b){ return b.kept; });
   var maxN = Math.max.apply(null, winBlobs.map(function(b){ return b.n; }));
-  return { num: num, color: reds >= blacks ? '赤' : '黒',
+  var suitCount = {};
+  winBlobs.forEach(function(b){ suitCount[b.suit] = (suitCount[b.suit]||0)+1; });
+  var suit = Object.keys(suitCount).sort(function(a,b){ return suitCount[b]-suitCount[a]; })[0];
+  return { num: num, color: reds >= blacks ? '赤' : '黒', suit: suit,
            pts: winBlobs.map(function(b){ return [b.x, b.y]; }),
            sizes: winBlobs.map(function(b){ return b.n / maxN; }) };
+}
+
+// suit shape classification from blob features.
+// fill = area / bbox area, aspect = width/height, cyRel = centroid height (0=top)
+// returns suit name, or null if not pip-shaped
+function classifySuit(b, colorClass){
+  // card is held sideways: pip aspect is inverted, use orientation-free ratio
+  var ratio = Math.min(b.aspect, 1 / b.aspect);
+  if (b.fill < 0.32 || b.fill > 0.88) return null;
+  if (ratio < 0.5) return null;
+  if (colorClass === 1){ // red: heart or diamond
+    if (b.fill < 0.60) return 'ダイヤ';
+    return 'ハート';
+  } else { // black: spade or club
+    if (b.fill < 0.58 && ratio > 0.75) return 'クローバー';
+    return 'スペード';
+  }
 }
 
 // normalize pip positions: center on centroid, scale by spread
@@ -195,7 +231,7 @@ function layoutScore(a, b){
 function sameLayout(a, b){ return layoutScore(a, b) < 0.35; }
 
 var first = null, done = false, lastKey = '', stable = 0, cooldownUntil = 0;
-function label(c){ return c.color + 'の' + c.num; }
+function label(c){ return c.suit + 'の' + c.num; }
 document.getElementById('reset').addEventListener('click', function(){
   first = null; done = false; lastKey = ''; stable = 0;
   pairEl.textContent = '';
