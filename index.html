@@ -149,20 +149,34 @@ function readCard(){
   var num = Math.max(reds, blacks);
   if (num < 2 || num > 10) return null;
   var winBlobs = (reds >= blacks ? redBlobs : blackBlobs).filter(function(b){ return b.kept; });
+  var maxN = Math.max.apply(null, winBlobs.map(function(b){ return b.n; }));
   return { num: num, color: reds >= blacks ? '赤' : '黒',
-           pts: winBlobs.map(function(b){ return [b.x, b.y]; }) };
+           pts: winBlobs.map(function(b){ return [b.x, b.y]; }),
+           sizes: winBlobs.map(function(b){ return b.n / maxN; }) };
 }
 
-// relative comparison: are two cards' pip layouts the same?
-function sameLayout(aPts, bPts){
-  if (aPts.length !== bPts.length) return false;
+// normalize pip positions: center on centroid, scale by spread
+// (absorbs holding distance / offset differences between the two cards)
+function normalizePts(pts){
+  var cx = 0, cy = 0;
+  pts.forEach(function(p){ cx += p[0]; cy += p[1]; });
+  cx /= pts.length; cy /= pts.length;
+  var spread = 0;
+  pts.forEach(function(p){ spread += Math.abs(p[0]-cx) + Math.abs(p[1]-cy); });
+  spread = spread / pts.length || 1;
+  return pts.map(function(p){ return [(p[0]-cx)/spread, (p[1]-cy)/spread]; });
+}
+// relative comparison: same count, same layout, same relative pip sizes
+function layoutScore(a, b){
+  if (a.pts.length !== b.pts.length) return 1e9;
+  var aN = normalizePts(a.pts), bN = normalizePts(b.pts);
   function score(pts){
     var used = {}, total = 0;
     for (var i=0;i<pts.length;i++){
       var best = 1e9, bestJ = -1;
-      for (var j=0;j<bPts.length;j++){
+      for (var j=0;j<bN.length;j++){
         if (used[j]) continue;
-        var dx = pts[i][0]-bPts[j][0], dy = pts[i][1]-bPts[j][1];
+        var dx = pts[i][0]-bN[j][0], dy = pts[i][1]-bN[j][1];
         var d = Math.sqrt(dx*dx+dy*dy);
         if (d < best){ best = d; bestJ = j; }
       }
@@ -170,10 +184,15 @@ function sameLayout(aPts, bPts){
     }
     return total / pts.length;
   }
-  var normal = score(aPts);
-  var rotated = score(aPts.map(function(p){ return [1-p[0], 1-p[1]]; })); // card upside down
-  return Math.min(normal, rotated) < 0.08;
+  var pos = Math.min(score(aN), score(aN.map(function(p){ return [-p[0], -p[1]]; })));
+  // relative size comparison (sorted ratios)
+  var aS = a.sizes.slice().sort(), bS = b.sizes.slice().sort();
+  var sizeDiff = 0;
+  for (var i=0;i<aS.length;i++) sizeDiff += Math.abs(aS[i]-bS[i]);
+  sizeDiff /= aS.length;
+  return pos + sizeDiff * 0.5;
 }
+function sameLayout(a, b){ return layoutScore(a, b) < 0.35; }
 
 var first = null, done = false, lastKey = '', stable = 0, cooldownUntil = 0;
 function label(c){ return c.color + 'の' + c.num; }
@@ -200,13 +219,14 @@ setInterval(function(){
     lastKey = ''; stable = 0;
   } else {
     done = true;
-    if (c.num === first.num && sameLayout(first.pts, c.pts)){
+    var sc = layoutScore(first, c);
+    if (c.num === first.num && sameLayout(first, c)){
       pairEl.textContent = 'ペア！ ' + first.num + ' と ' + c.num;
-      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n数も配置も同じ。捨てられます！';
+      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n数も配置もサイズも同じ（ズレ ' + sc.toFixed(2) + '）。捨てられます！';
       guide.style.borderColor = '#5dff7a';
     } else {
       pairEl.textContent = 'ちがう…';
-      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n数か配置が違います。「最初から」でやり直し';
+      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n数か配置が違います（ズレ ' + sc.toFixed(2) + '）。「最初から」でやり直し';
       guide.style.borderColor = '#ff6060';
     }
   }
