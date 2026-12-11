@@ -12,7 +12,6 @@
   #bottom { height:50%; position:relative; overflow:hidden; background:#000; }
   video { width:100%; height:100%; object-fit:cover; display:block; }
   #guide { position:absolute; border:3px solid #ffd94d; border-radius:6px; box-sizing:border-box; pointer-events:none; }
-  #guide::after { content:''; position:absolute; left:50%; top:0; bottom:0; border-left:2px dashed rgba(255,217,77,.5); }
   button { font-size:16px; padding:10px 22px; margin:6px; border-radius:8px; border:none; background:#ffd94d; color:#000; }
   .hint { font-size:12px; color:#aaa; }
 </style>
@@ -20,11 +19,12 @@
 <body>
 <div id="top">
   <div id="pair"></div>
-  <div id="status">枠の中にカードを2枚並べてかざしてください</div>
+  <div id="status">1枚目のカードを枠にかざしてください</div>
   <div>
+    <button id="reset">最初から</button>
     <button id="flip">カメラ切替（今：前面）</button>
   </div>
-  <div class="hint">左右のカードのマーク（pip）を数えて数字を判定します。絵札（J/Q/K）は未対応です。</div>
+  <div class="hint">数字カードのマーク（pip）を数えて数字を判定します。絵札（J/Q/K）は未対応です。</div>
 </div>
 <div id="bottom">
   <video id="cam" autoplay playsinline></video>
@@ -41,7 +41,8 @@ var statusEl = document.getElementById('status');
 function placeGuide(){
   var w = bottom.clientWidth, h = bottom.clientHeight;
   if (!w) return;
-  var gw = w * 0.94, gh = h * 0.92;
+  var gh = h * 0.92, gw = gh * 0.716;
+  if (gw > w * 0.8){ gw = w * 0.8; gh = gw / 0.716; }
   guide.style.width = gw + 'px'; guide.style.height = gh + 'px';
   guide.style.left = ((w - gw) / 2) + 'px'; guide.style.top = ((h - gh) / 2) + 'px';
 }
@@ -65,8 +66,7 @@ document.getElementById('flip').addEventListener('click', function(){
   startCamera();
 });
 
-// detect pip blobs in the wide frame; split left/right at center
-function readPair(){
+function readCard(){
   var vw = video.videoWidth, vh = video.videoHeight;
   if (!vw) return null;
   var dw = bottom.clientWidth, dh = bottom.clientHeight;
@@ -82,73 +82,79 @@ function readPair(){
   var ctx = cv.getContext('2d');
   ctx.drawImage(video, gx, gy, gw, gh, 0, 0, cv.width, cv.height);
   var W = cv.width, H = cv.height;
-  if (W < 40 || H < 20) return null;
+  if (W < 20 || H < 20) return null;
   var img = ctx.getImageData(0, 0, W, H).data;
   var S = 2, pw = Math.floor(W/S), ph = Math.floor(H/S);
   var cls = new Uint8Array(pw*ph);
   for (var y=0; y<ph; y++) for (var x=0; x<pw; x++){
     var fx = x/pw, fy = y/ph;
-    // skip outer corner index zones
-    if ((fx < 0.12 && fy < 0.24) || (fx > 0.88 && fy > 0.76)) continue;
+    if ((fx < 0.24 && fy < 0.24) || (fx > 0.76 && fy > 0.76)) continue;
     var i = ((y*S)*W + x*S) * 4;
     var r = img[i], g = img[i+1], b = img[i+2];
     if (r > 110 && r - g > 55 && r - b > 55) cls[y*pw+x] = 1;
     else if (r < 95 && g < 95 && b < 95) cls[y*pw+x] = 2;
   }
-  // blobs with centroid + color
-  var seen = new Uint8Array(pw*ph), blobs = [];
-  for (var s=0; s<pw*ph; s++){
-    if (!cls[s] || seen[s]) continue;
-    var target = cls[s];
-    var stack=[s]; seen[s]=1; var n=0, sx=0;
-    while (stack.length){
-      var cur = stack.pop(); n++; sx += cur % pw;
-      var cx = cur%pw, cy = Math.floor(cur/pw);
-      var nb=[[1,0],[-1,0],[0,1],[0,-1]];
-      for (var k=0;k<4;k++){
-        var nx=cx+nb[k][0], ny=cy+nb[k][1];
-        if (nx<0||ny<0||nx>=pw||ny>=ph) continue;
-        var ni=ny*pw+nx;
-        if (cls[ni]===target && !seen[ni]){ seen[ni]=1; stack.push(ni); }
+  function countBlobs(target){
+    var seen = new Uint8Array(pw*ph), found = 0;
+    for (var s=0; s<pw*ph; s++){
+      if (cls[s] !== target || seen[s]) continue;
+      var stack=[s]; seen[s]=1; var n=0;
+      while (stack.length){
+        var cur = stack.pop(); n++;
+        var cx = cur%pw, cy = Math.floor(cur/pw);
+        var nb=[[1,0],[-1,0],[0,1],[0,-1]];
+        for (var k=0;k<4;k++){
+          var nx=cx+nb[k][0], ny=cy+nb[k][1];
+          if (nx<0||ny<0||nx>=pw||ny>=ph) continue;
+          var ni=ny*pw+nx;
+          if (cls[ni]===target && !seen[ni]){ seen[ni]=1; stack.push(ni); }
+        }
       }
+      if (n >= 6 && n <= 2500) found++;
     }
-    if (n >= 6 && n <= 2500) blobs.push({ x: (sx/n)/pw, color: target });
+    return found;
   }
-  // split left/right at center; front-camera mirror swaps sides, pair check is symmetric
-  function side(list){
-    var reds = list.filter(function(b){ return b.color === 1; }).length;
-    var blacks = list.filter(function(b){ return b.color === 2; }).length;
-    var num = Math.max(reds, blacks);
-    if (num < 1 || num > 10) return null;
-    return { num: num, color: reds >= blacks ? '赤' : '黒' };
-  }
-  var left = side(blobs.filter(function(b){ return b.x < 0.5; }));
-  var right = side(blobs.filter(function(b){ return b.x >= 0.5; }));
-  return { left: left, right: right };
+  var reds = countBlobs(1), blacks = countBlobs(2);
+  var num = Math.max(reds, blacks);
+  if (num < 1 || num > 10) return null;
+  return { num: num, color: reds >= blacks ? '赤' : '黒' };
 }
 
-var lastKey = '', stable = 0;
+var first = null, done = false, lastKey = '', stable = 0, cooldownUntil = 0;
+function label(c){ return c.color + 'の' + c.num; }
+document.getElementById('reset').addEventListener('click', function(){
+  first = null; done = false; lastKey = ''; stable = 0;
+  pairEl.textContent = '';
+  guide.style.borderColor = '#ffd94d';
+  statusEl.textContent = '1枚目のカードを枠にかざしてください';
+});
+
 setInterval(function(){
-  var r = readPair();
-  if (!r) return;
-  var a = r.left, b = r.right;
-  var label = function(c){ return c ? c.color + 'の' + c.num : '？'; };
-  if (a && b && a.num === b.num){
-    var key = a.num + '';
-    if (key === lastKey) stable++; else { lastKey = key; stable = 1; }
-    if (stable >= 2){
-      pairEl.textContent = 'ペア！ ' + a.num + ' と ' + b.num;
-      statusEl.textContent = label(a) + ' ／ ' + label(b) + '\n捨てられます！';
-      guide.style.borderColor = '#5dff7a';
-      return;
-    }
-  } else {
+  if (done) return;
+  var c = readCard();
+  if (!c){ lastKey = ''; stable = 0; return; }
+  var key = c.color + c.num;
+  if (key === lastKey) stable++; else { lastKey = key; stable = 1; }
+  if (stable < 3) return;
+  if (Date.now() < cooldownUntil) return;
+  if (!first){
+    first = c;
+    statusEl.textContent = '1枚目：' + label(first) + '\n2枚目のカードをかざしてください';
+    guide.style.borderColor = '#40c8ff';
+    cooldownUntil = Date.now() + 1500;
     lastKey = ''; stable = 0;
-    pairEl.textContent = '';
-    guide.style.borderColor = '#ffd94d';
+  } else {
+    done = true;
+    if (c.num === first.num){
+      pairEl.textContent = 'ペア！ ' + first.num + ' と ' + c.num;
+      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n捨てられます！';
+      guide.style.borderColor = '#5dff7a';
+    } else {
+      pairEl.textContent = 'ちがう…';
+      statusEl.textContent = label(first) + ' ／ ' + label(c) + '\n数字が違います。「最初から」でやり直し';
+      guide.style.borderColor = '#ff6060';
+    }
   }
-  statusEl.textContent = '左：' + label(a) + '　右：' + label(b) +
-    (a && b ? '\n数字が違います' : '\n2枚並べて静止してください');
 }, 500);
 </script>
 </body>
